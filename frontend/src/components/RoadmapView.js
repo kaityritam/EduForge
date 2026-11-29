@@ -3,19 +3,24 @@ import { useParams, useNavigate } from 'react-router-dom';
 import {
   Container, Box, Typography, Button, Paper, Grid, Chip,
   CircularProgress, Alert, LinearProgress, Accordion,
-  AccordionSummary, AccordionDetails
+  AccordionSummary, AccordionDetails, Dialog, DialogTitle, DialogContent
 } from '@mui/material';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import RadioButtonUncheckedIcon from '@mui/icons-material/RadioButtonUnchecked';
+import QuizIcon from '@mui/icons-material/Quiz';
 import api from '../utils/api';
+import QuizView from '../components/QuizView';
 
 const RoadmapView = () => {
   const { roadmapId } = useParams();
   const navigate = useNavigate();
   const [roadmap, setRoadmap] = useState(null);
   const [progress, setProgress] = useState(null);
+  const [videosByDay, setVideosByDay] = useState({});
+  const [selectedVideoByDay, setSelectedVideoByDay] = useState({});
+  const [activeQuizDayId, setActiveQuizDayId] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -36,8 +41,20 @@ const RoadmapView = () => {
         setError('Roadmap not found');
       }
 
-      const progressResponse = await api.get(`/roadmap/${roadmapId}/progress`);
+      const [progressResponse, videosResponse] = await Promise.all([
+        api.get(`/roadmap/${roadmapId}/progress`),
+        api.get(`/roadmap/${roadmapId}/videos`).catch(() => ({ data: [] })),
+      ]);
+
       setProgress(progressResponse.data);
+
+      // Group cached videos by day_id
+      const grouped = {};
+      videosResponse.data.forEach(v => {
+        if (!grouped[v.day_id]) grouped[v.day_id] = [];
+        grouped[v.day_id].push(v);
+      });
+      setVideosByDay(grouped);
     } catch (err) {
       console.error('Roadmap fetch error:', err);
       setError('Failed to load roadmap');
@@ -150,101 +167,183 @@ const RoadmapView = () => {
             </Box>
 
             <Grid container spacing={2}>
-              {weeks[weekNum].map(day => (
-                <Grid item xs={12} key={day.id}>
-                  <Accordion sx={{ borderRadius: 2, '&:before': { display: 'none' } }}>
-                    <AccordionSummary expandIcon={<ExpandMoreIcon />}>
-                      <Box sx={{ display: 'flex', alignItems: 'center', width: '100%', pr: 2 }}>
-                        {day.is_completed ? (
-                          <CheckCircleIcon sx={{ color: '#4caf50', mr: 2, fontSize: 28 }} />
-                        ) : (
-                          <RadioButtonUncheckedIcon sx={{ color: '#bdbdbd', mr: 2, fontSize: 28 }} />
-                        )}
-                        <Box sx={{ flexGrow: 1 }}>
-                          <Typography sx={{ fontWeight: 'bold' }}>
-                            Day {day.day_number}: {day.topic}
-                          </Typography>
-                          <Typography variant="caption" color="text.secondary">
-                            {day.estimated_minutes} minutes estimated
-                          </Typography>
+              {weeks[weekNum].map(day => {
+                const dayVideos = videosByDay[day.id] || [];
+                const activeYoutubeId = selectedVideoByDay[day.id] || day.video_youtube_id;
+
+                return (
+                  <Grid item xs={12} key={day.id}>
+                    <Accordion sx={{ borderRadius: 2, '&:before': { display: 'none' } }}>
+                      <AccordionSummary expandIcon={<ExpandMoreIcon />}>
+                        <Box sx={{ display: 'flex', alignItems: 'center', width: '100%', pr: 2 }}>
+                          {day.is_completed ? (
+                            <CheckCircleIcon sx={{ color: '#4caf50', mr: 2, fontSize: 28 }} />
+                          ) : (
+                            <RadioButtonUncheckedIcon sx={{ color: '#bdbdbd', mr: 2, fontSize: 28 }} />
+                          )}
+                          <Box sx={{ flexGrow: 1 }}>
+                            <Typography sx={{ fontWeight: 'bold' }}>
+                              Day {day.day_number}: {day.topic}
+                            </Typography>
+                            <Typography variant="caption" color="text.secondary">
+                              {day.estimated_minutes} minutes estimated
+                            </Typography>
+                          </Box>
+                          <Chip
+                            label={day.is_completed ? 'Completed' : 'Pending'}
+                            color={day.is_completed ? 'success' : 'default'}
+                            size="small"
+                          />
                         </Box>
-                        <Chip
-                          label={day.is_completed ? 'Completed' : 'Pending'}
-                          color={day.is_completed ? 'success' : 'default'}
-                          size="small"
-                        />
-                      </Box>
-                    </AccordionSummary>
-                    <AccordionDetails>
-                      <Grid container spacing={2}>
-                        {day.subtopics && (
-                          <Grid item xs={12}>
-                            <Typography variant="subtitle2" sx={{ fontWeight: 'bold', mb: 1 }}>
-                              📚 Topics Covered:
-                            </Typography>
-                            <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
-                              {JSON.parse(day.subtopics).map((sub, i) => (
-                                <Chip key={i} label={sub} size="small" variant="outlined" />
-                              ))}
-                            </Box>
-                          </Grid>
-                        )}
+                      </AccordionSummary>
+                      <AccordionDetails>
+                        <Grid container spacing={2}>
+                          {day.subtopics && (
+                            <Grid item xs={12}>
+                              <Typography variant="subtitle2" sx={{ fontWeight: 'bold', mb: 1 }}>
+                                📚 Topics Covered:
+                              </Typography>
+                              <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
+                                {JSON.parse(day.subtopics).map((sub, i) => (
+                                  <Chip key={i} label={sub} size="small" variant="outlined" />
+                                ))}
+                              </Box>
+                            </Grid>
+                          )}
 
-                        {day.video_title && (
-                          <Grid item xs={12}>
-                            <Typography variant="subtitle2" sx={{ fontWeight: 'bold', mb: 1 }}>
-                              📺 Recommended Video:
-                            </Typography>
-                            <Typography variant="body2" color="text.secondary">
-                              {day.video_title} ({day.video_duration_minutes} min)
-                            </Typography>
-                          </Grid>
-                        )}
+                          {(activeYoutubeId || day.video_title) && (
+                            <Grid item xs={12}>
+                              <Typography variant="subtitle2" sx={{ fontWeight: 'bold', mb: 1 }}>
+                                📺 Recommended Video:
+                              </Typography>
+                              <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+                                {day.video_title} {day.video_duration_minutes ? `(${day.video_duration_minutes} min)` : ''}
+                              </Typography>
 
-                        {day.practice_problems && (
-                          <Grid item xs={12}>
-                            <Typography variant="subtitle2" sx={{ fontWeight: 'bold', mb: 1 }}>
-                              ✍️ Practice Problems:
-                            </Typography>
-                            <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
-                              {JSON.parse(day.practice_problems).map((prob, i) => (
-                                <Chip key={i} label={prob} size="small" color="primary" variant="outlined" />
-                              ))}
-                            </Box>
-                          </Grid>
-                        )}
+                              {activeYoutubeId && (
+                                <Box
+                                  sx={{
+                                    position: 'relative',
+                                    paddingBottom: '56.25%',
+                                    height: 0,
+                                    overflow: 'hidden',
+                                    borderRadius: 2,
+                                    maxWidth: 640,
+                                    mb: 1.5,
+                                  }}
+                                >
+                                  <iframe
+                                    style={{
+                                      position: 'absolute',
+                                      top: 0,
+                                      left: 0,
+                                      width: '100%',
+                                      height: '100%',
+                                      border: 0,
+                                    }}
+                                    src={`https://www.youtube.com/embed/${activeYoutubeId}`}
+                                    title={day.video_title || day.topic}
+                                    allowFullScreen
+                                  />
+                                </Box>
+                              )}
 
-                        {day.revision_topic && (
-                          <Grid item xs={12}>
-                            <Typography variant="subtitle2" sx={{ fontWeight: 'bold', mb: 1 }}>
-                              🔁 Revision:
-                            </Typography>
-                            <Typography variant="body2" color="text.secondary">
-                              {day.revision_topic}
-                            </Typography>
-                          </Grid>
-                        )}
+                              {dayVideos.length > 1 && (
+                                <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
+                                  {dayVideos.map((v, idx) => (
+                                    <Chip
+                                      key={v.youtube_id}
+                                      label={`Video ${idx + 1}: ${v.channel || v.title.slice(0, 25)}`}
+                                      size="small"
+                                      color={activeYoutubeId === v.youtube_id ? 'primary' : 'default'}
+                                      onClick={() =>
+                                        setSelectedVideoByDay(prev => ({ ...prev, [day.id]: v.youtube_id }))
+                                      }
+                                    />
+                                  ))}
+                                </Box>
+                              )}
+                            </Grid>
+                          )}
 
-                        <Grid item xs={12}>
-                          <Button
-                            fullWidth
-                            variant={day.is_completed ? 'outlined' : 'contained'}
-                            color={day.is_completed ? 'error' : 'success'}
-                            onClick={() => handleToggleDay(day.id, day.is_completed)}
-                            sx={{ mt: 1 }}
-                          >
-                            {day.is_completed ? 'Mark as Incomplete' : 'Mark as Completed'}
-                          </Button>
+                          {day.practice_problems && (
+                            <Grid item xs={12}>
+                              <Typography variant="subtitle2" sx={{ fontWeight: 'bold', mb: 1 }}>
+                                ✍️ Practice Problems:
+                              </Typography>
+                              <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
+                                {JSON.parse(day.practice_problems).map((prob, i) => (
+                                  <Chip key={i} label={prob} size="small" color="primary" variant="outlined" />
+                                ))}
+                              </Box>
+                            </Grid>
+                          )}
+
+                          {day.revision_topic && (
+                            <Grid item xs={12}>
+                              <Typography variant="subtitle2" sx={{ fontWeight: 'bold', mb: 1 }}>
+                                🔁 Revision:
+                              </Typography>
+                              <Typography variant="body2" color="text.secondary">
+                                {day.revision_topic}
+                              </Typography>
+                            </Grid>
+                          )}
+
+                          <Grid item xs={12} sm={6}>
+                            <Button
+                              fullWidth
+                              variant="contained"
+                              startIcon={<QuizIcon />}
+                              onClick={() => setActiveQuizDayId(day.id)}
+                              sx={{ mt: 1, bgcolor: '#1a237e' }}
+                            >
+                              Take AI Quiz
+                            </Button>
+                          </Grid>
+
+                          <Grid item xs={12} sm={6}>
+                            <Button
+                              fullWidth
+                              variant={day.is_completed ? 'outlined' : 'contained'}
+                              color={day.is_completed ? 'error' : 'success'}
+                              onClick={() => handleToggleDay(day.id, day.is_completed)}
+                              sx={{ mt: 1 }}
+                            >
+                              {day.is_completed ? 'Mark as Incomplete' : 'Mark as Completed'}
+                            </Button>
+                          </Grid>
                         </Grid>
-                      </Grid>
-                    </AccordionDetails>
-                  </Accordion>
-                </Grid>
-              ))}
+                      </AccordionDetails>
+                    </Accordion>
+                  </Grid>
+                );
+              })}
             </Grid>
           </Paper>
         ))}
       </Container>
+
+      {/* AI Quiz Modal */}
+      <Dialog
+        open={Boolean(activeQuizDayId)}
+        onClose={() => setActiveQuizDayId(null)}
+        maxWidth="md"
+        fullWidth
+      >
+        <DialogTitle sx={{ fontWeight: 'bold', color: '#1a237e' }}>
+          Daily Concept Quiz
+        </DialogTitle>
+        <DialogContent dividers>
+          {activeQuizDayId && (
+            <QuizView
+              roadmapDayId={activeQuizDayId}
+              onClose={() => setActiveQuizDayId(null)}
+              onQuizComplete={fetchRoadmap}
+            />
+          )}
+        </DialogContent>
+      </Dialog>
     </Box>
   );
 };

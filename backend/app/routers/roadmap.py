@@ -1,16 +1,15 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
-from typing import List
+from pydantic import BaseModel
+from typing import List, Optional
 import json
 
 from app.database import get_db
-from app.models import User, UserCourse, Roadmap, RoadmapDay
-from app.schemas import (
-    RoadmapGenerateRequest,
-    RoadmapResponse,
-    CompleteDayRequest
-)
+from app.models import User, Course, UserCourse, Roadmap, RoadmapDay, Video
+from app.schemas import RoadmapResponse, CompleteDayRequest
 from app.auth import get_current_user_id
+from app.services.gemini_service import generate_roadmap as ai_generate_roadmap
+from app.services.youtube_service import search_videos
 
 router = APIRouter(prefix="/roadmap", tags=["Roadmap"])
 
@@ -25,45 +24,62 @@ def get_current_user(
     return user
 
 
-DSA_ROADMAP_TEMPLATE = [
-    {"week": 1, "topic": "Arrays", "subtopics": ["Array Basics", "Traversal", "Insertion", "Deletion"], "video": "Arrays Introduction", "practice": ["Two Sum", "Max Subarray", "Rotate Array"]},
-    {"week": 1, "topic": "Arrays - Advanced", "subtopics": ["Two Pointers", "Sliding Window"], "video": "Two Pointer Technique", "practice": ["Container with Most Water", "Longest Substring"]},
-    {"week": 2, "topic": "Binary Search", "subtopics": ["Basic Binary Search", "Search Space"], "video": "Binary Search", "practice": ["Search Rotated Array", "Find Peak"]},
-    {"week": 2, "topic": "Strings", "subtopics": ["String Basics", "Pattern Matching"], "video": "String Algorithms", "practice": ["Valid Anagram", "Longest Palindrome"]},
-    {"week": 3, "topic": "Linked Lists", "subtopics": ["Singly Linked List", "Cycle Detection"], "video": "Linked List Guide", "practice": ["Reverse List", "Detect Cycle"]},
-    {"week": 3, "topic": "Stacks & Queues", "subtopics": ["Stack", "Queue", "Monotonic Stack"], "video": "Stacks and Queues", "practice": ["Valid Parentheses", "Next Greater"]},
-    {"week": 4, "topic": "Recursion", "subtopics": ["Basics", "Backtracking"], "video": "Recursion Masterclass", "practice": ["Subsets", "Permutations"]},
-    {"week": 4, "topic": "Sorting", "subtopics": ["Merge Sort", "Quick Sort"], "video": "Sorting Algorithms", "practice": ["Sort Colors", "Merge Intervals"]},
-    {"week": 5, "topic": "Trees", "subtopics": ["Binary Tree", "BST"], "video": "Binary Trees", "practice": ["Invert Tree", "Validate BST"]},
-    {"week": 5, "topic": "Trees Advanced", "subtopics": ["AVL", "Segment Tree", "Trie"], "video": "Advanced Trees", "practice": ["Implement Trie", "Segment Query"]},
-    {"week": 6, "topic": "Graphs", "subtopics": ["BFS", "DFS"], "video": "Graph Algorithms", "practice": ["Number of Islands", "Course Schedule"]},
-    {"week": 6, "topic": "Graphs Advanced", "subtopics": ["Dijkstra", "MST"], "video": "Shortest Path", "practice": ["Network Delay", "Min Cost"]},
-    {"week": 7, "topic": "Dynamic Programming", "subtopics": ["1D DP", "Knapsack"], "video": "DP Masterclass", "practice": ["Climbing Stairs", "Coin Change"]},
-    {"week": 7, "topic": "DP Advanced", "subtopics": ["LCS", "LIS"], "video": "Advanced DP", "practice": ["LCS", "Edit Distance"]},
-    {"week": 8, "topic": "Greedy", "subtopics": ["Activity Selection"], "video": "Greedy Algorithms", "practice": ["Jump Game"]},
-    {"week": 8, "topic": "Revision", "subtopics": ["Full Revision"], "video": "Interview Prep", "practice": ["Mixed Problems"]},
-]
+class GenerateRequest(BaseModel):
+    course_id: Optional[int] = None
+    user_course_id: Optional[int] = None
+    hours_per_day: int = 2
+    days_per_week: int = 5
+    total_days: int = 16
+
+
+def _get_or_fetch_videos(db: Session, topic: str, course_name: str, lang_code: str) -> list[dict]:
+    """Check DB cache first before spending 100 YouTube API quota units."""
+    cached = db.query(Video).filter(
+        Video.topic == topic,
+        Video.language == lang_code
+    ).all()
+
+    if cached:
+        return [
+            {
+                "youtube_id": v.youtube_id,
+                "title": v.title,
+                "channel": v.channel,
+                "thumbnail_url": v.thumbnail_url,
+                "duration_seconds": v.duration_seconds or 0,
+                "language": v.language,
+            }
+            for v in cached
+        ]
+
+    # Cache miss -> call YouTube API once for this topic
+    return search_videos(f"{topic} {course_name}", language=lang_code, max_results=2)
 
 
 @router.post("/generate", response_model=RoadmapResponse)
 def generate_roadmap(
-    request: RoadmapGenerateRequest,
+    request: GenerateRequest,
     user: User = Depends(get_current_user),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
 ):
-    user_course = db.query(UserCourse).filter(
-        UserCourse.id == request.user_course_id,
-        UserCourse.user_id == user.id
-    ).first()
-    
-    if not user_course:
-        raise HTTPException(status_code=404, detail="Enrollment not found")
-    
+    # Support lookup by either user_course_id (old frontend) or course_id (new frontend)
+    query = db.query(UserCourse).filter(UserCourse.user_id == user.id)
+    if request.user_course_id:
+        query = query.filter(UserCourse.id == request.user_course_id)
+    elif request.course_id:
+        query = query.filter(UserCourse.course_id == request.course_id)
+    else:
+        raise HTTPException(status_code=400, detail="Provide course_id or user_course_id")
+
+    enrollment = query.first()
+    if not enrollment:
+        raise HTTPException(status_code=404, detail="Enrollment not found. Enroll in the course first.")
+
+    # Return existing active roadmap if already generated
     existing = db.query(Roadmap).filter(
-        Roadmap.user_course_id == user_course.id,
+        Roadmap.user_course_id == enrollment.id,
         Roadmap.status == "active"
     ).first()
-    
     if existing:
         days = db.query(RoadmapDay).filter(
             RoadmapDay.roadmap_id == existing.id
@@ -74,45 +90,79 @@ def generate_roadmap(
             hours_per_day=existing.hours_per_day, days_per_week=existing.days_per_week,
             status=existing.status, created_at=existing.created_at, days=days
         )
-    
+
+    course = db.query(Course).filter(Course.id == enrollment.course_id).first()
+    subject_name = course.name if course else "Data Structures and Algorithms"
+    prog_lang = enrollment.programming_language or "C++"
+    teach_lang = getattr(enrollment, "teaching_language", None) or "English"
+    yt_lang_code = "hi" if teach_lang.lower() == "hindi" else "en"
+
+    # 1. Generate curriculum via Gemini
+    try:
+        ai_plan = ai_generate_roadmap(
+            subject=subject_name,
+            language=f"{prog_lang} (explained in {teach_lang})",
+            pace=enrollment.pace or "medium",
+            hours_per_day=request.hours_per_day,
+            days_per_week=request.days_per_week,
+            total_days=request.total_days,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"AI roadmap generation failed: {e}")
+
+    # 2. Save Roadmap row
     new_roadmap = Roadmap(
         user_id=user.id,
-        course_id=user_course.course_id,
-        user_course_id=user_course.id,
-        total_days=len(DSA_ROADMAP_TEMPLATE),
+        course_id=enrollment.course_id,
+        user_course_id=enrollment.id,
+        total_days=len(ai_plan["days"]),
         hours_per_day=request.hours_per_day,
         days_per_week=request.days_per_week,
-        status="active"
+        status="active",
     )
     db.add(new_roadmap)
-    db.commit()
-    db.refresh(new_roadmap)
-    
-    day_number = 1
-    for week_data in DSA_ROADMAP_TEMPLATE:
+    db.flush()
+
+    # 3. Save RoadmapDays & attach YouTube videos (with DB caching)
+    for d in ai_plan["days"]:
+        vids = _get_or_fetch_videos(db, d["topic"], subject_name, yt_lang_code)
+        primary_vid = vids[0] if vids else None
+
         day = RoadmapDay(
             roadmap_id=new_roadmap.id,
-            day_number=day_number,
-            week_number=week_data["week"],
-            topic=week_data["topic"],
-            subtopics=json.dumps(week_data["subtopics"]),
-            video_title=week_data["video"],
-            video_youtube_id=None,
-            video_duration_minutes=15,
-            practice_problems=json.dumps(week_data["practice"]),
-            revision_topic=None if day_number <= 1 else "Previous Day",
+            day_number=d["day_number"],
+            week_number=d["week_number"],
+            topic=d["topic"],
+            subtopics=json.dumps(d["subtopics"]),
+            video_title=primary_vid["title"] if primary_vid else d["topic"],
+            video_youtube_id=primary_vid["youtube_id"] if primary_vid else None,
+            video_duration_minutes=round(primary_vid["duration_seconds"] / 60) if primary_vid and primary_vid.get("duration_seconds") else 15,
+            practice_problems=json.dumps(d["practice_problems"]),
+            revision_topic=None if d["day_number"] <= 1 else "Previous Day",
             estimated_minutes=request.hours_per_day * 60,
-            is_completed=False
+            is_completed=False,
         )
         db.add(day)
-        day_number += 1
-    
+        db.flush()
+
+        for v in vids:
+            db.add(Video(
+                roadmap_day_id=day.id,
+                topic=d["topic"],
+                youtube_id=v["youtube_id"],
+                title=v["title"],
+                channel=v["channel"],
+                duration_seconds=v.get("duration_seconds", 0),
+                thumbnail_url=v["thumbnail_url"],
+                language=v.get("language", yt_lang_code),
+            ))
+
     db.commit()
-    
+
     days = db.query(RoadmapDay).filter(
         RoadmapDay.roadmap_id == new_roadmap.id
     ).order_by(RoadmapDay.day_number).all()
-    
+
     return RoadmapResponse(
         id=new_roadmap.id, user_id=new_roadmap.user_id,
         course_id=new_roadmap.course_id, total_days=new_roadmap.total_days,
@@ -130,7 +180,7 @@ def get_my_roadmaps(
         Roadmap.user_id == user.id,
         Roadmap.status == "active"
     ).all()
-    
+
     result = []
     for roadmap in roadmaps:
         days = db.query(RoadmapDay).filter(
@@ -154,15 +204,15 @@ def complete_day(
     day = db.query(RoadmapDay).filter(RoadmapDay.id == request.day_id).first()
     if not day:
         raise HTTPException(status_code=404, detail="Day not found")
-    
+
     roadmap = db.query(Roadmap).filter(
         Roadmap.id == day.roadmap_id,
         Roadmap.user_id == user.id
     ).first()
-    
+
     if not roadmap:
         raise HTTPException(status_code=403, detail="Not authorized")
-    
+
     day.is_completed = request.is_completed
     db.commit()
     return {"success": True, "message": "Day updated"}
@@ -178,18 +228,18 @@ def get_progress(
         Roadmap.id == roadmap_id,
         Roadmap.user_id == user.id
     ).first()
-    
+
     if not roadmap:
         raise HTTPException(status_code=404, detail="Roadmap not found")
-    
+
     total = db.query(RoadmapDay).filter(RoadmapDay.roadmap_id == roadmap_id).count()
     completed = db.query(RoadmapDay).filter(
         RoadmapDay.roadmap_id == roadmap_id,
         RoadmapDay.is_completed == True
     ).count()
-    
+
     pct = (completed / total * 100) if total > 0 else 0
-    
+
     return {
         "roadmap_id": roadmap_id,
         "total_days": total,
@@ -197,3 +247,34 @@ def get_progress(
         "progress_percentage": round(pct, 2),
         "status": roadmap.status
     }
+
+@router.get("/{roadmap_id}/videos")
+def get_roadmap_videos(
+    roadmap_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    roadmap = db.query(Roadmap).filter(
+        Roadmap.id == roadmap_id,
+        Roadmap.user_id == user.id,
+    ).first()
+    if not roadmap:
+        raise HTTPException(status_code=404, detail="Roadmap not found")
+
+    days = db.query(RoadmapDay).filter(RoadmapDay.roadmap_id == roadmap_id).all()
+    day_ids = [d.id for d in days]
+    if not day_ids:
+        return []
+
+    vids = db.query(Video).filter(Video.roadmap_day_id.in_(day_ids)).all()
+    return [
+        {
+            "day_id": v.roadmap_day_id,
+            "youtube_id": v.youtube_id,
+            "title": v.title,
+            "channel": v.channel,
+            "thumbnail_url": v.thumbnail_url,
+            "duration_seconds": v.duration_seconds,
+        }
+        for v in vids
+    ]

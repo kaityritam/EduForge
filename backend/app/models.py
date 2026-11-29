@@ -1,4 +1,5 @@
-from sqlalchemy import Column, Integer, String, DateTime, Boolean
+from datetime import datetime
+from sqlalchemy import Column, Integer, String, Text, DateTime, Boolean, ForeignKey
 from sqlalchemy.sql import func
 from .database import Base
 
@@ -47,6 +48,7 @@ class UserCourse(Base):
     course_id = Column(Integer, index=True, nullable=False)
     pace = Column(String, default="medium")  # slow, medium, advanced
     programming_language = Column(String, nullable=True)  # C++, Python, Java
+    teaching_language = Column(String(50), default="English")  # English, Hindi, etc.
     enrolled_at = Column(DateTime(timezone=True), server_default=func.now())
     is_active = Column(Boolean, default=True)
 
@@ -81,5 +83,35 @@ class RoadmapDay(Base):
     estimated_minutes = Column(Integer, default=120)
     is_completed = Column(Boolean, default=False)
     completed_at = Column(DateTime(timezone=True), nullable=True)
+
+
+class Video(Base):
+    __tablename__ = "videos"
+
+    id = Column(Integer, primary_key=True, index=True)
+    roadmap_day_id = Column(Integer, ForeignKey("roadmap_days.id"), nullable=True)
+    topic = Column(String(200), index=True)
+    youtube_id = Column(String(20), nullable=False)
+    title = Column(String(300))
+    channel = Column(String(200))
+    duration_seconds = Column(Integer)
+    thumbnail_url = Column(String(500))
+    language = Column(String(50))
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class QuizAttempt(Base):
+    __tablename__ = "quiz_attempts"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    roadmap_day_id = Column(Integer, ForeignKey("roadmap_days.id"), nullable=False)
+    topic = Column(String(200))
+    questions_json = Column(Text)          # full quiz stored
+    answers_json = Column(Text)            # user's answers
+    score = Column(Integer)                # 0-100
+    correct_count = Column(Integer)
+    total_questions = Column(Integer)
+    attempted_at = Column(DateTime, default=datetime.utcnow)
 
 
