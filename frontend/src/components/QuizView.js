@@ -1,11 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import {
-  Box, Typography, Button, Radio, RadioGroup, FormControlLabel,
-  CircularProgress, Alert, Divider, Paper, Chip
-} from '@mui/material';
-import CheckCircleIcon from '@mui/icons-material/CheckCircle';
-import CancelIcon from '@mui/icons-material/Cancel';
 import api from '../utils/api';
+import { Icon, Alert, Spinner, BTN_PRIMARY, BTN_SECONDARY, BTN_DARK } from './ui';
 
 export default function QuizView({ roadmapDayId, onClose, onQuizComplete }) {
   const [attemptId, setAttemptId] = useState(null);
@@ -70,128 +65,178 @@ export default function QuizView({ roadmapDayId, onClose, onQuizComplete }) {
 
   if (loading) {
     return (
-      <Box sx={{ textAlign: 'center', py: 5 }}>
-        <CircularProgress />
-        <Typography sx={{ mt: 2 }} color="text.secondary">
-          Generating AI quiz questions...
-        </Typography>
-      </Box>
+      <div className="flex flex-col items-center py-14 text-center">
+        <Spinner className="h-9 w-9" />
+        <p className="mt-4 font-semibold text-ink-muted">Generating AI quiz questions...</p>
+      </div>
     );
   }
 
   if (error) {
     return (
-      <Box sx={{ py: 2 }}>
-        <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>
-        <Button variant="outlined" onClick={onClose}>Close</Button>
-      </Box>
+      <div className="py-2">
+        <Alert>{error}</Alert>
+        <button type="button" onClick={onClose} className={`${BTN_SECONDARY} mt-4`}>
+          Close
+        </button>
+      </div>
     );
   }
 
   if (result) {
     return (
-      <Box>
-        <Paper
-          sx={{
-            p: 3,
-            mb: 3,
-            textAlign: 'center',
-            bgcolor: result.passed ? '#e8f5e9' : '#fff3e0',
-          }}
+      <div className="animate-pop-in">
+        <div
+          className={`rounded-3xl border p-6 text-center ${
+            result.passed ? 'border-emerald-200 bg-emerald-50' : 'border-amber-200 bg-amber-50'
+          }`}
         >
-          <Typography
-            variant="h4"
-            sx={{ fontWeight: 'bold', color: result.passed ? '#2e7d32' : '#e65100' }}
+          <p
+            className={`font-display text-4xl font-extrabold tracking-tighter ${
+              result.passed ? 'text-emerald-700' : 'text-orange-700'
+            }`}
           >
             Score: {result.score}% ({result.correct}/{result.total})
-          </Typography>
-          <Typography variant="body1" sx={{ mt: 1 }}>
+          </p>
+          <p className="mt-2 font-semibold text-ink-soft">
             {result.passed
               ? 'Passed! This day has been automatically marked as completed.'
               : 'Score 60% or higher to complete this day.'}
-          </Typography>
-        </Paper>
+          </p>
+        </div>
 
-        {result.details.map((d, i) => (
-          <Paper key={i} variant="outlined" sx={{ p: 2, mb: 2 }}>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1 }}>
-              {d.is_correct ? (
-                <CheckCircleIcon color="success" fontSize="small" />
-              ) : (
-                <CancelIcon color="error" fontSize="small" />
+        <div className="mt-5 space-y-3">
+          {result.details.map((d, i) => (
+            <div
+              key={i}
+              className={`rounded-2xl border p-4 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-card ${
+                d.is_correct ? 'border-emerald-200 bg-white' : 'border-red-200 bg-white'
+              }`}
+            >
+              <div className="flex items-start gap-2.5">
+                <Icon
+                  name={d.is_correct ? 'checkCircle' : 'xCircle'}
+                  className={`mt-0.5 h-5 w-5 shrink-0 ${d.is_correct ? 'text-emerald-600' : 'text-red-500'}`}
+                />
+                <p className="font-bold text-ink">
+                  {i + 1}. {d.question}
+                </p>
+              </div>
+              <p className="mt-2 pl-7 text-sm text-ink-soft">
+                Your answer: <strong className="text-ink">{d.your_answer}</strong>
+              </p>
+              {!d.is_correct && (
+                <p className="pl-7 text-sm text-emerald-700">
+                  Correct answer: <strong>{d.correct_answer}</strong>
+                </p>
               )}
-              <Typography variant="subtitle1" sx={{ fontWeight: 'bold' }}>
-                {i + 1}. {d.question}
-              </Typography>
-            </Box>
-            <Typography variant="body2">
-              Your answer: <strong>{d.your_answer}</strong>
-            </Typography>
-            {!d.is_correct && (
-              <Typography variant="body2" color="success.main">
-                Correct answer: <strong>{d.correct_answer}</strong>
-              </Typography>
-            )}
-            <Typography variant="body2" color="text.secondary" sx={{ mt: 1, fontStyle: 'italic' }}>
-              {d.explanation}
-            </Typography>
-          </Paper>
-        ))}
+              <p className="mt-2 pl-7 text-sm italic text-ink-muted">{d.explanation}</p>
+            </div>
+          ))}
+        </div>
 
-        <Button fullWidth variant="contained" onClick={onClose} sx={{ mt: 1, bgcolor: '#1a237e' }}>
+        <button type="button" onClick={onClose} className={`${BTN_DARK} mt-5 w-full`}>
           Done
-        </Button>
-      </Box>
+        </button>
+      </div>
     );
   }
 
   const allAnswered = answers.length > 0 && !answers.includes(-1);
+  const answeredCount = answers.filter((a) => a !== -1).length;
 
   return (
-    <Box>
-      {topic && (
-        <Chip label={topic} color="primary" size="small" sx={{ mb: 2 }} />
-      )}
-      {quiz?.map((q, qi) => (
-        <Box key={qi} sx={{ mb: 3 }}>
-          <Typography variant="subtitle1" sx={{ fontWeight: 'bold', mb: 1 }}>
-            {qi + 1}. {q.question}
-          </Typography>
-          <RadioGroup
-            value={answers[qi]}
-            onChange={(e) => {
-              const next = [...answers];
-              next[qi] = parseInt(e.target.value, 10);
-              setAnswers(next);
-            }}
-          >
-            {q.options.map((opt, oi) => (
-              <FormControlLabel
-                key={oi}
-                value={oi}
-                control={<Radio size="small" />}
-                label={opt}
-              />
-            ))}
-          </RadioGroup>
-          {qi < quiz.length - 1 && <Divider sx={{ mt: 2 }} />}
-        </Box>
-      ))}
+    <div>
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+        {topic ? (
+          <span className="rounded-full bg-electric-soft px-3 py-1.5 text-xs font-bold text-electric">
+            {topic}
+          </span>
+        ) : (
+          <span />
+        )}
+        <span className="text-xs font-bold text-ink-muted">
+          {answeredCount} of {answers.length} answered
+        </span>
+      </div>
 
-      <Box sx={{ display: 'flex', gap: 2, mt: 2 }}>
-        <Button
-          fullWidth
-          variant="contained"
+      <div className="mb-6 h-2 overflow-hidden rounded-full bg-surface" aria-hidden="true">
+        <div
+          className="h-full rounded-full bg-gradient-to-r from-coral to-amber-400 transition-[width] duration-500 ease-out"
+          style={{ width: answers.length ? `${(answeredCount / answers.length) * 100}%` : '0%' }}
+        />
+      </div>
+
+      <div className="space-y-7">
+        {quiz?.map((q, qi) => (
+          <fieldset key={qi}>
+            <legend className="mb-3 font-display text-lg font-extrabold leading-snug tracking-tight text-ink">
+              {qi + 1}. {q.question}
+            </legend>
+            <div className="space-y-2">
+              {q.options.map((opt, oi) => {
+                const selected = answers[qi] === oi;
+                return (
+                  <label
+                    key={oi}
+                    className={`flex cursor-pointer items-center gap-3 rounded-2xl border px-4 py-3 transition-all duration-200 hover:-translate-y-0.5 focus-within:ring-4 focus-within:ring-coral/20 ${
+                      selected
+                        ? 'border-coral bg-coral-soft shadow-card'
+                        : 'border-black/[0.08] bg-white hover:border-ink/25 hover:shadow-card'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name={`question-${qi}`}
+                      value={oi}
+                      checked={selected}
+                      onChange={(e) => {
+                        const next = [...answers];
+                        next[qi] = parseInt(e.target.value, 10);
+                        setAnswers(next);
+                      }}
+                      className="sr-only"
+                    />
+                    <span
+                      className={`grid h-5 w-5 shrink-0 place-items-center rounded-full border-2 transition-colors duration-200 ${
+                        selected ? 'border-coral' : 'border-slate-300'
+                      }`}
+                    >
+                      <span
+                        className={`h-2.5 w-2.5 rounded-full bg-coral transition-transform duration-200 ${
+                          selected ? 'scale-100' : 'scale-0'
+                        }`}
+                      />
+                    </span>
+                    <span className="text-sm font-semibold text-ink sm:text-base">{opt}</span>
+                  </label>
+                );
+              })}
+            </div>
+          </fieldset>
+        ))}
+      </div>
+
+      <div className="mt-8 flex gap-3">
+        <button
+          type="button"
           disabled={!allAnswered || submitting || !attemptId}
           onClick={handleSubmit}
-          sx={{ bgcolor: '#1a237e' }}
+          className={`${BTN_PRIMARY} flex-1 !py-3`}
         >
-          {submitting ? 'Grading...' : 'Submit Quiz'}
-        </Button>
-        <Button variant="outlined" onClick={onClose} disabled={submitting}>
+          {submitting ? (
+            <>
+              <Spinner tone="border-white" />
+              Grading...
+            </>
+          ) : (
+            'Submit Quiz'
+          )}
+        </button>
+        <button type="button" onClick={onClose} disabled={submitting} className={BTN_SECONDARY}>
           Cancel
-        </Button>
-      </Box>
-    </Box>
+        </button>
+      </div>
+    </div>
   );
 }

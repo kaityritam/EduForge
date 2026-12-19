@@ -8,6 +8,7 @@ class User(Base):
     
     id = Column(Integer, primary_key=True, index=True)
     email = Column(String, unique=True, index=True, nullable=False)
+    is_verified = Column(Boolean, default=False)
     username = Column(String, unique=True, index=True, nullable=False)
     full_name = Column(String)
     hashed_password = Column(String, nullable=True)
@@ -17,6 +18,21 @@ class User(Base):
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
+
+
+class EmailOTP(Base):
+    __tablename__ = "email_otps"
+
+    id = Column(Integer, primary_key=True, index=True)
+    email = Column(String(255), index=True, nullable=False)
+    otp_code = Column(String(6), nullable=False)
+    purpose = Column(String(30), nullable=False)  # "signup" or "forgot_password"
+    expires_at = Column(DateTime, nullable=False)
+    is_used = Column(Boolean, default=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+
 
 class CourseCategory(Base):
     __tablename__ = "course_categories"
@@ -65,6 +81,12 @@ class Roadmap(Base):
     start_date = Column(DateTime(timezone=True), server_default=func.now())
     status = Column(String, default="active")  # active, completed, paused
     created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    # --- Custom AI Path fields (nullable; NULL for catalog-course roadmaps) ---
+    custom_prompt = Column(Text, nullable=True)
+    prior_knowledge = Column(Text, nullable=True)
+    weekly_schedule_json = Column(Text, nullable=True)
+    inferred_level = Column(String(30), nullable=True)
 
 class RoadmapDay(Base):
     __tablename__ = "roadmap_days"

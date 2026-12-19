@@ -7,14 +7,25 @@ import Signup from './components/Signup';
 import Dashboard from './components/Dashboard';
 import CourseSelection from './components/CourseSelection';
 import CourseDetail from './components/CourseDetail';
+import CustomCourseSetup from './components/CustomCourseSetup';   // NEW
 import RoadmapView from './components/RoadmapView';
+import './App.css';
 
 const ProtectedRoute = ({ children }) => {
   const { user, loading } = useAuth();
-  
-  if (loading) return <div>Loading...</div>;
+
+  if (loading) {
+    return (
+      <div className="grid min-h-screen place-items-center bg-surface">
+        <div className="flex items-center gap-3 rounded-full border border-black/[0.06] bg-white px-5 py-3 text-sm font-semibold text-ink-soft shadow-card">
+          <span className="h-4 w-4 animate-spin rounded-full border-2 border-coral border-t-transparent" />
+          Loading your workspace...
+        </div>
+      </div>
+    );
+  }
   if (!user) return <Navigate to="/login" />;
-  
+
   return children;
 };
 
@@ -36,6 +47,13 @@ function App() {
               <CourseSelection />
             </ProtectedRoute>
           } />
+          {/* NEW: unified setup page */}
+          <Route path="/custom-course" element={
+            <ProtectedRoute>
+              <CustomCourseSetup />
+            </ProtectedRoute>
+          } />
+          {/* Kept for backward compatibility; CourseSelection no longer navigates here */}
           <Route path="/course/:courseId" element={
             <ProtectedRoute>
               <CourseDetail />

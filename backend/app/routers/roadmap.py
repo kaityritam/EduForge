@@ -11,6 +11,10 @@ from app.auth import get_current_user_id
 from app.services.gemini_service import generate_roadmap as ai_generate_roadmap
 from app.services.youtube_service import search_videos
 
+from app.models import CourseCategory
+from app.schemas import CustomRoadmapRequest
+from app.services.gemini_service import generate_custom_roadmap
+
 router = APIRouter(prefix="/roadmap", tags=["Roadmap"])
 
 
@@ -168,6 +172,161 @@ def generate_roadmap(
         course_id=new_roadmap.course_id, total_days=new_roadmap.total_days,
         hours_per_day=new_roadmap.hours_per_day, days_per_week=new_roadmap.days_per_week,
         status=new_roadmap.status, created_at=new_roadmap.created_at, days=days
+    )
+
+@router.post("/generate-custom", response_model=RoadmapResponse)
+def generate_custom_roadmap_endpoint(
+    request: CustomRoadmapRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    # ---- 1. Call Gemini first; if AI fails, don't create orphan Course rows ----
+    try:
+        ai_plan = generate_custom_roadmap(
+            goal_prompt=request.goal_prompt,
+            duration_weeks=request.duration_weeks,
+            weekly_schedule=[d.model_dump() for d in request.weekly_schedule],
+            prior_knowledge=request.prior_knowledge or "",
+            teaching_language=request.teaching_language,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"AI roadmap generation failed: {e}")
+
+    days_plan = ai_plan["days"]
+    inferred_level = ai_plan.get("inferred_level", "beginner")
+
+    if not days_plan:
+        raise HTTPException(status_code=500, detail="AI returned an empty roadmap")
+
+    # ---- 2. Find or create the "Custom AI Path" category ----
+    category = db.query(CourseCategory).filter(
+        CourseCategory.name == "Custom AI Path"
+    ).first()
+    if not category:
+        category = CourseCategory(
+            name="Custom AI Path",
+            icon="auto_awesome",
+            description="Personalized roadmaps generated from a learner's own goal prompt.",
+        )
+        db.add(category)
+        db.flush()
+
+    # ---- 3. Create a Course row representing the user's custom goal ----
+    total_days = len(days_plan)
+    total_minutes = sum(d.get("estimated_minutes", 60) for d in days_plan)
+
+    course = Course(
+        category_id=category.id,
+        name=request.goal_prompt[:200],
+        description=(
+            f"Custom AI-generated course. "
+            f"Level: {inferred_level}. "
+            f"Duration: {request.duration_weeks} week(s). "
+            f"Teaching language: {request.teaching_language}."
+        ),
+        difficulty=inferred_level.capitalize(),
+        duration_hours=max(1, round(total_minutes / 60)),
+        is_active=True,
+    )
+    db.add(course)
+    db.flush()
+
+    # ---- 4. Create a UserCourse enrollment row ----
+    enrollment = UserCourse(
+        user_id=user.id,
+        course_id=course.id,
+        pace="medium",
+        programming_language=None,
+        teaching_language=request.teaching_language,
+        is_active=True,
+    )
+    db.add(enrollment)
+    db.flush()
+
+    # ---- 5. Create the Roadmap row ----
+    avg_minutes_per_day = max(
+        1, round(total_minutes / total_days) if total_days else 60
+    )
+    days_per_week = len(request.weekly_schedule)
+
+    new_roadmap = Roadmap(
+        user_id=user.id,
+        course_id=course.id,
+        user_course_id=enrollment.id,
+        total_days=total_days,
+        hours_per_day=max(1, round(avg_minutes_per_day / 60)),
+        days_per_week=days_per_week,
+        status="active",
+        custom_prompt=request.goal_prompt,
+        prior_knowledge=request.prior_knowledge or "",
+        weekly_schedule_json=json.dumps([d.model_dump() for d in request.weekly_schedule]),
+        inferred_level=inferred_level,
+    )
+    db.add(new_roadmap)
+    db.flush()
+
+    # ---- 6. Create RoadmapDay rows with YouTube videos (cached) ----
+    yt_lang_code = "hi" if request.teaching_language.lower() == "hindi" else "en"
+    course_name_for_search = request.goal_prompt[:120]
+
+    for d in days_plan:
+        vids = _get_or_fetch_videos(db, d["topic"], course_name_for_search, yt_lang_code)
+        primary_vid = vids[0] if vids else None
+
+        day = RoadmapDay(
+            roadmap_id=new_roadmap.id,
+            day_number=d["day_number"],
+            week_number=d["week_number"],
+            topic=d["topic"],
+            subtopics=json.dumps(d["subtopics"]),
+            video_title=primary_vid["title"] if primary_vid else d["topic"],
+            video_youtube_id=primary_vid["youtube_id"] if primary_vid else None,
+            video_duration_minutes=(
+                round(primary_vid["duration_seconds"] / 60)
+                if primary_vid and primary_vid.get("duration_seconds")
+                else 15
+            ),
+            practice_problems=json.dumps(d["practice_problems"]),
+            revision_topic=None if d["day_number"] <= 1 else "Previous Day",
+            estimated_minutes=d.get("estimated_minutes", avg_minutes_per_day),
+            is_completed=False,
+        )
+        db.add(day)
+        db.flush()
+
+        for v in vids:
+            db.add(Video(
+                roadmap_day_id=day.id,
+                topic=d["topic"],
+                youtube_id=v["youtube_id"],
+                title=v["title"],
+                channel=v["channel"],
+                duration_seconds=v.get("duration_seconds", 0),
+                thumbnail_url=v["thumbnail_url"],
+                language=v.get("language", yt_lang_code),
+            ))
+
+    db.commit()
+
+    # ---- 7. Return the created roadmap with its days ----
+    days_rows = db.query(RoadmapDay).filter(
+        RoadmapDay.roadmap_id == new_roadmap.id
+    ).order_by(RoadmapDay.day_number).all()
+
+    return RoadmapResponse(
+        id=new_roadmap.id,
+        user_id=new_roadmap.user_id,
+        course_id=new_roadmap.course_id,
+        total_days=new_roadmap.total_days,
+        hours_per_day=new_roadmap.hours_per_day,
+        days_per_week=new_roadmap.days_per_week,
+        status=new_roadmap.status,
+        created_at=new_roadmap.created_at,
+        days=days_rows,
+        custom_prompt=new_roadmap.custom_prompt,
+        prior_knowledge=new_roadmap.prior_knowledge,
+        weekly_schedule_json=new_roadmap.weekly_schedule_json,
+        inferred_level=new_roadmap.inferred_level,
     )
 
 

@@ -1,16 +1,14 @@
 import React, { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
+import OtpModal from './OtpModal';
 import {
-  Container, Box, Typography, TextField, Button, Paper, Divider, Alert, IconButton
-} from '@mui/material';
-import GoogleIcon from '@mui/icons-material/Google';
-import VisibilityIcon from '@mui/icons-material/Visibility';
-import VisibilityOffIcon from '@mui/icons-material/VisibilityOff';
+  AuthShell, Alert, Field, PasswordInput, GoogleIcon, Spinner, INPUT, BTN_PRIMARY, BTN_SECONDARY,
+} from './ui';
 
 const Signup = () => {
   const navigate = useNavigate();
-  const { signup } = useAuth();
+  const { signup, verifyOtp, resendOtp } = useAuth();
   const [formData, setFormData] = useState({
     full_name: '',
     username: '',
@@ -22,150 +20,190 @@ const Signup = () => {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
+  // State for the OTP step
+  const [otpModalOpen, setOtpModalOpen] = useState(false);
+  const [pendingEmail, setPendingEmail] = useState('');
+
   const handleChange = (e) => {
     setFormData({ ...formData, [e.target.name]: e.target.value });
   };
 
   const handleSubmit = async (e) => {
-  e.preventDefault();
-  setError('');
+    e.preventDefault();
+    setError('');
 
-  if (formData.password !== formData.confirmPassword) {
-    setError('Passwords do not match');
-    return;
-  }
-
-  if (formData.password.length < 6) {
-    setError('Password must be at least 6 characters');
-    return;
-  }
-
-  setLoading(true);
-  
-  try {
-    const { confirmPassword, ...signupData } = formData;
-    const result = await signup(signupData);
-    
-    if (result.success) {
-      navigate('/dashboard');
-    } else {
-      setError(result.error || 'Signup failed. Please try again.');
+    if (formData.password !== formData.confirmPassword) {
+      setError('Passwords do not match');
+      return;
     }
-  } catch (err) {
-    setError('Network error. Make sure backend is running.');
-    console.error('Signup error:', err);
-  } finally {
-    setLoading(false);
-  }
-};
+
+    if (formData.password.length < 6) {
+      setError('Password must be at least 6 characters');
+      return;
+    }
+
+    setLoading(true);
+
+    try {
+      const { confirmPassword, ...signupData } = formData;
+      const result = await signup(signupData);
+
+      if (result.success) {
+        if (result.requires_otp) {
+          // Do NOT navigate — open OTP modal instead.
+          setPendingEmail(result.email || formData.email);
+          setOtpModalOpen(true);
+        } else {
+          // Fallback: if backend ever returns a token path in future.
+          navigate('/dashboard');
+        }
+      } else {
+        setError(result.error || 'Signup failed. Please try again.');
+      }
+    } catch (err) {
+      setError('Network error. Make sure backend is running.');
+      console.error('Signup error:', err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleVerify = async (otpString) => {
+    return await verifyOtp(pendingEmail, otpString, 'signup');
+  };
+
+  const handleResend = async () => {
+    return await resendOtp(pendingEmail, 'signup');
+  };
+
+  const handleOtpSuccess = () => {
+    setOtpModalOpen(false);
+    navigate('/dashboard');
+  };
+
+  const handleOtpClose = () => {
+    setOtpModalOpen(false);
+  };
 
   return (
-    <Box sx={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'linear-gradient(135deg, #1a237e 0%, #311b92 100%)' }}>
-      <Container maxWidth="sm">
-        <Paper sx={{ p: 5, borderRadius: 4, bgcolor: 'rgba(255,255,255,0.95)' }}>
-          <Box sx={{ textAlign: 'center', mb: 4 }}>
-            <Typography variant="h4" sx={{ fontWeight: 'bold', color: '#1a237e' }}>
-              Create Account 🎓
-            </Typography>
-            <Typography variant="body2" sx={{ color: 'gray' }}>
-              Start your personalized learning journey
-            </Typography>
-          </Box>
+    <>
+      <AuthShell
+        asideTitle="Your plan starts here."
+        asideText="Create an account, describe your goal, and get a day-by-day roadmap built around your pace."
+      >
+        <h1 className="font-display text-4xl font-extrabold tracking-tighter text-ink">Create account</h1>
+        <p className="mt-2 text-ink-muted">Start your personalized learning journey</p>
 
-          {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+        {error && <Alert className="mt-6">{error}</Alert>}
 
-          <form onSubmit={handleSubmit}>
-            <TextField
-              fullWidth
-              label="Full Name"
+        <form onSubmit={handleSubmit} className="mt-8 space-y-4">
+          <Field label="Full Name" htmlFor="signup-full-name">
+            <input
+              id="signup-full-name"
               name="full_name"
-              variant="outlined"
+              autoComplete="name"
+              className={INPUT}
               value={formData.full_name}
               onChange={handleChange}
-              sx={{ mb: 2 }}
             />
-            <TextField
-              fullWidth
-              label="Username"
+          </Field>
+
+          <Field label="Username" htmlFor="signup-username">
+            <input
+              id="signup-username"
               name="username"
-              variant="outlined"
+              autoComplete="username"
+              className={INPUT}
               value={formData.username}
               onChange={handleChange}
-              sx={{ mb: 2 }}
               required
             />
-            <TextField
-              fullWidth
-              label="Email Address"
+          </Field>
+
+          <Field label="Email Address" htmlFor="signup-email">
+            <input
+              id="signup-email"
               name="email"
-              variant="outlined"
               type="email"
+              autoComplete="email"
+              className={INPUT}
               value={formData.email}
               onChange={handleChange}
-              sx={{ mb: 2 }}
               required
             />
-            <TextField
-              fullWidth
-              label="Password"
+          </Field>
+
+          <Field label="Password" htmlFor="signup-password" hint="At least 6 characters.">
+            <PasswordInput
+              id="signup-password"
               name="password"
-              variant="outlined"
-              type={showPassword ? 'text' : 'password'}
               value={formData.password}
               onChange={handleChange}
-              sx={{ mb: 2 }}
+              show={showPassword}
+              onToggle={() => setShowPassword(!showPassword)}
+              autoComplete="new-password"
               required
-              InputProps={{
-                endAdornment: (
-                  <IconButton onClick={() => setShowPassword(!showPassword)}>
-                    {showPassword ? <VisibilityOffIcon /> : <VisibilityIcon />}
-                  </IconButton>
-                ),
-              }}
             />
-            <TextField
-              fullWidth
-              label="Confirm Password"
+          </Field>
+
+          <Field label="Confirm Password" htmlFor="signup-confirm-password">
+            <input
+              id="signup-confirm-password"
               name="confirmPassword"
-              variant="outlined"
               type={showPassword ? 'text' : 'password'}
+              autoComplete="new-password"
+              className={INPUT}
               value={formData.confirmPassword}
               onChange={handleChange}
-              sx={{ mb: 2 }}
               required
             />
+          </Field>
 
-            <Button
-              fullWidth
-              type="submit"
-              variant="contained"
-              disabled={loading}
-              sx={{ py: 1.5, bgcolor: '#1a237e', '&:hover': { bgcolor: '#0d1457' } }}
-            >
-              {loading ? 'Creating Account...' : 'Create Account'}
-            </Button>
-          </form>
+          <button type="submit" disabled={loading} className={`${BTN_PRIMARY} mt-2 w-full`}>
+            {loading ? (
+              <>
+                <Spinner tone="border-white" />
+                Creating Account...
+              </>
+            ) : (
+              'Create Account'
+            )}
+          </button>
+        </form>
 
-          <Divider sx={{ my: 3 }}>OR</Divider>
+        <div className="my-7 flex items-center gap-4">
+          <span className="h-px flex-1 bg-black/[0.08]" />
+          <span className="text-xs font-bold text-ink-muted">OR</span>
+          <span className="h-px flex-1 bg-black/[0.08]" />
+        </div>
 
-          <Button
-            fullWidth
-            variant="outlined"
-            startIcon={<GoogleIcon />}
-            sx={{ py: 1.5, borderColor: '#db4437', color: '#db4437', '&:hover': { bgcolor: '#fce8e6' } }}
+        <button type="button" className={`${BTN_SECONDARY} w-full py-3.5`}>
+          <GoogleIcon />
+          Continue with Google
+        </button>
+
+        <p className="mt-8 text-center text-ink-muted">
+          Already have an account?{' '}
+          <Link
+            to="/login"
+            className="font-bold text-coral transition-colors duration-200 hover:text-coral-dark hover:underline"
           >
-            Continue with Google
-          </Button>
+            Sign In
+          </Link>
+        </p>
+      </AuthShell>
 
-          <Typography sx={{ textAlign: 'center', mt: 3 }}>
-            Already have an account?{' '}
-            <Link to="/login" style={{ color: '#1a237e', fontWeight: 'bold', textDecoration: 'none' }}>
-              Sign In
-            </Link>
-          </Typography>
-        </Paper>
-      </Container>
-    </Box>
+      {/* Modal lives outside the animated shell so position: fixed works correctly */}
+      <OtpModal
+        open={otpModalOpen}
+        email={pendingEmail}
+        purpose="signup"
+        onVerify={handleVerify}
+        onResend={handleResend}
+        onClose={handleOtpClose}
+        onSuccess={handleOtpSuccess}
+      />
+    </>
   );
 };
 

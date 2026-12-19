@@ -36,6 +36,11 @@ class DayPlan(BaseModel):
     topic: str
     subtopics: List[str] = Field(description="2 to 4 specific subtopics")
     practice_problems: List[str] = Field(description="2 to 3 coding or practice problems")
+    estimated_minutes: int = Field(
+        description="Minutes the learner should spend on this day's topic, "
+                    "must equal the scheduled minutes for that day",
+        ge=10,
+    )
 
 
 class RoadmapResponse(BaseModel):
@@ -142,3 +147,97 @@ Rules:
 - Questions must be directly answerable from the subtopics listed.
 """
     return _generate_structured(prompt, QuizResponse)
+
+
+
+def generate_custom_roadmap(
+    goal_prompt: str,
+    duration_weeks: int,
+    weekly_schedule: list[dict],
+    prior_knowledge: str = "",
+    teaching_language: str = "English",
+) -> dict:
+    """
+    Returns dict with:
+      - 'days': [{day_number, week_number, topic, subtopics, practice_problems, estimated_minutes}]
+      - 'inferred_level': 'beginner' | 'intermediate' | 'advanced'
+    weekly_schedule: [{"day_name": "Monday", "minutes": 120}, ...]
+    """
+
+    # Build the explicit calendar of study days.
+    # Convert full day names to weekday() indices: Monday=0 ... Sunday=6.
+    day_name_to_idx = {
+        "monday": 0, "tuesday": 1, "wednesday": 2, "thursday": 3,
+        "friday": 4, "saturday": 5, "sunday": 6,
+    }
+    schedule_by_idx = {}
+    for entry in weekly_schedule:
+        idx = day_name_to_idx.get(entry["day_name"].strip().lower())
+        if idx is not None:
+            schedule_by_idx[idx] = int(entry["minutes"])
+
+    if not schedule_by_idx:
+        raise ValueError("weekly_schedule has no valid day names")
+
+    total_days = duration_weeks * len(schedule_by_idx)
+    total_minutes = sum(schedule_by_idx.values()) * duration_weeks
+
+    # Build a human-readable schedule listing so Gemini knows each day's minutes.
+    schedule_lines = []
+    day_counter = 1
+    for week in range(1, duration_weeks + 1):
+        for idx in sorted(schedule_by_idx.keys()):
+            day_name = list(day_name_to_idx.keys())[idx].capitalize()
+            minutes = schedule_by_idx[idx]
+            schedule_lines.append(
+                f"Day {day_counter} (Week {week}, {day_name}): {minutes} minutes"
+            )
+            day_counter += 1
+
+    schedule_block = "\n".join(schedule_lines)
+
+    prior_block = (
+        f"Prior knowledge supplied by the learner:\n{prior_knowledge.strip()}\n"
+        if prior_knowledge and prior_knowledge.strip()
+        else "Prior knowledge: none stated. Assume a complete beginner.\n"
+    )
+
+    prompt = f"""You are an expert curriculum designer building a personalized day-by-day learning roadmap.
+
+Learner's goal:
+{goal_prompt.strip()}
+
+Teaching language: {teaching_language}
+Total study days: {total_days}
+Total study hours across the plan: {round(total_minutes / 60, 1)}
+
+{prior_block}
+
+The learner's exact study calendar (each day's available minutes is fixed — do not change them):
+{schedule_block}
+
+Rules:
+1. First, infer the learner's level from the prior knowledge above. Output it as `inferred_level`:
+   "beginner" if they know nothing relevant, "intermediate" if they know some overlapping basics,
+   "advanced" if they already know most fundamentals.
+2. Skip or briefly recap topics the learner already knows. Do not waste days re-teaching them.
+3. Generate EXACTLY {total_days} days (day_number 1 through {total_days}), in the order listed above.
+4. For each day, set `estimated_minutes` to that day's exact scheduled minutes from the calendar above.
+5. Scale the day's topic depth to its available minutes:
+   - A 20–30 minute day → one small concept, a quick review, or a short practice.
+   - A 60–90 minute day → a normal lesson with subtopics and practice.
+   - A 120+ minute day → a deeper topic, more subtopics, a larger project or challenge.
+6. `week_number` must match the week shown in the calendar line for that day.
+7. Progression must be logical: prerequisites before dependent topics.
+8. `subtopics` must contain 2–4 concrete items. `practice_problems` must contain 2–3 concrete tasks.
+9. Do not include any days outside the calendar. Do not skip days. Do not renumber.
+
+Return strictly the JSON matching the provided schema.
+"""
+
+    # Extend the schema with inferred_level so Gemini returns both in one call.
+    class CustomRoadmapResponse(BaseModel):
+        inferred_level: str = Field(description="'beginner', 'intermediate', or 'advanced'")
+        days: List[DayPlan]
+
+    return _generate_structured(prompt, CustomRoadmapResponse)

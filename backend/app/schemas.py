@@ -1,4 +1,4 @@
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, EmailStr, Field
 from typing import Optional, List
 from datetime import datetime
 
@@ -8,6 +8,28 @@ class UserCreate(BaseModel):
     username: str
     full_name: Optional[str] = None
     password: str
+
+
+
+class VerifyOTPRequest(BaseModel):
+    email: EmailStr
+    otp_code: str = Field(min_length=6, max_length=6)
+    purpose: str  # "signup" or "forgot_password"
+
+class ResendOTPRequest(BaseModel):
+    email: EmailStr
+    purpose: str
+
+class ForgotPasswordRequest(BaseModel):
+    email: EmailStr
+
+class ResetPasswordRequest(BaseModel):
+    email: EmailStr
+    otp_code: str = Field(min_length=6, max_length=6)
+    new_password: str = Field(min_length=6)
+
+
+
 
 class UserLogin(BaseModel):
     email: EmailStr
@@ -102,6 +124,12 @@ class RoadmapResponse(BaseModel):
     created_at: datetime
     days: List[RoadmapDayResponse] = []
 
+    # New: only populated for custom AI roadmaps; NULL for catalog roadmaps.
+    custom_prompt: Optional[str] = None
+    prior_knowledge: Optional[str] = None
+    weekly_schedule_json: Optional[str] = None
+    inferred_level: Optional[str] = None
+
     class Config:
         from_attributes = True
 
@@ -109,3 +137,17 @@ class RoadmapResponse(BaseModel):
 class CompleteDayRequest(BaseModel):
     day_id: int
     is_completed: bool = True
+
+
+    # --- Custom AI Roadmap Schemas ---
+class DaySchedule(BaseModel):
+    day_name: str      # "Monday", "Tuesday", ... (full name, case-insensitive)
+    minutes: int       # e.g., 120, 22
+
+
+class CustomRoadmapRequest(BaseModel):
+    goal_prompt: str = Field(min_length=5, max_length=2000)
+    duration_weeks: int = Field(ge=1, le=52)
+    teaching_language: str = "English"
+    weekly_schedule: List[DaySchedule] = Field(min_length=1)
+    prior_knowledge: Optional[str] = ""

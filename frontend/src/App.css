@@ -1,38 +1,33 @@
-.App {
-  text-align: center;
+/* Shared decorative helpers used across EduForge pages.
+   (The old Create React App boilerplate styles were unused and have been removed.) */
+
+/* Subtle dotted grid for hero / section backgrounds */
+.ef-dots {
+  background-image: radial-gradient(rgba(15, 23, 42, 0.1) 1px, transparent 1px);
+  background-size: 22px 22px;
 }
 
-.App-logo {
-  height: 40vmin;
-  pointer-events: none;
+/* Fades an element out toward its edges (used on the dotted grid) */
+.ef-radial-fade {
+  -webkit-mask-image: radial-gradient(ellipse at 50% 30%, #000 30%, transparent 72%);
+  mask-image: radial-gradient(ellipse at 50% 30%, #000 30%, transparent 72%);
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  .App-logo {
-    animation: App-logo-spin infinite 20s linear;
-  }
+/* Soft left/right fade for the scrolling topic strip */
+.ef-edge-fade {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 10%, #000 90%, transparent);
+  mask-image: linear-gradient(to right, transparent, #000 10%, #000 90%, transparent);
 }
 
-.App-header {
-  background-color: #282c34;
-  min-height: 100vh;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  font-size: calc(10px + 2vmin);
-  color: white;
+/* Pause the marquee when the user hovers it */
+.ef-marquee:hover .ef-marquee-track {
+  animation-play-state: paused;
 }
 
-.App-link {
-  color: #61dafb;
+/* Hide scrollbars on horizontally scrollable chip rows */
+.ef-no-scrollbar {
+  scrollbar-width: none;
 }
-
-@keyframes App-logo-spin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
+.ef-no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
