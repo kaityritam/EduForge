@@ -12,6 +12,11 @@ def generate_otp() -> str:
     return f"{random.randint(100000, 999999)}"
 
 def send_otp_email(to_email: str, otp: str, purpose: str):
+    # Demo mode: just log the OTP instead of sending
+    if os.getenv("RENDER"):
+        print(f"[DEMO MODE] OTP for {to_email} ({purpose}): {otp}", flush=True)
+        return
+
     smtp_host = os.getenv("SMTP_HOST", "smtp.gmail.com")
     smtp_port = int(os.getenv("SMTP_PORT", "587"))
     smtp_user = os.getenv("SMTP_USER")
